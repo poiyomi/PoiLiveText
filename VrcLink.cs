@@ -30,8 +30,12 @@ namespace PoiLiveText
         readonly CancellationTokenSource closing = new CancellationTokenSource();
         readonly object gate = new object();
         UdpClient relay, listener;
+        readonly List<OSCQueryServiceProfile> seen = new List<OSCQueryServiceProfile>();
+        readonly SemaphoreSlim wake = new SemaphoreSlim(0, 1);
+        IPAddress[] own = new IPAddress[0];
         OSCQueryService service;
         OSCQueryServiceProfile vrchat;
+        int misses;
         string sentTo, shownSent, usedSent;
         int[] sent;
 
@@ -118,7 +122,7 @@ namespace PoiLiveText
                     else
                     {
                         onlyChat = false;
-                        if (message.Address == "/avatar/change") _ = Task.Delay(1500).ContinueWith(_ => ReadAvatar());
+                        if (message.Address == "/avatar/change") _ = Task.Delay(1500).ContinueWith(_ => Wake());
                         else
                         {
                             Heart(message);
@@ -151,46 +155,91 @@ namespace PoiLiveText
                 listener = new UdpClient(new IPEndPoint(IPAddress.Loopback, udp));
                 var socket = listener;
                 Task.Run(() => Receive(socket, false));
+                try { own = Dns.GetHostAddresses(Dns.GetHostName()); } catch { }
                 service = new OSCQueryServiceBuilder().WithServiceName("Poi Live Text").WithTcpPort(tcp).WithUdpPort(udp).WithDefaults().Build();
                 service.AddEndpoint<string>("/avatar/change", Attributes.AccessValues.WriteOnly);
                 service.OnOscQueryServiceAdded += Seen;
                 foreach (var known in service.GetOSCQueryServices()) Seen(known);
-                Task.Run(Watch);
+                var started = service;
+                Task.Run(() => Watch(started));
             }
             catch { service = null; }
         }
 
+        // The library reports a service again on every answer it hears, and every VRChat on the network answers,
+        // so this only remembers who is out there. Watch decides which one to use.
         void Seen(OSCQueryServiceProfile profile)
         {
-            if (profile?.name == null || !profile.name.StartsWith("VRChat-Client", StringComparison.OrdinalIgnoreCase)) return;
-            vrchat = profile;
-            Task.Run(ReadAvatar);
+            if (profile?.name == null || profile.address == null || !profile.name.StartsWith("VRChat-Client", StringComparison.OrdinalIgnoreCase)) return;
+            bool fresh;
+            lock (seen)
+            {
+                int at = seen.FindIndex(known => known.name == profile.name);
+                fresh = at < 0 || !Same(seen[at], profile);
+                if (at >= 0) seen.RemoveAt(at);
+                seen.Add(profile);
+            }
+            if (fresh) Wake();
         }
 
-        async Task Watch()
+        static bool Same(OSCQueryServiceProfile a, OSCQueryServiceProfile b) => a.port == b.port && a.address.Equals(b.address);
+
+        bool Here(OSCQueryServiceProfile profile) => IPAddress.IsLoopback(profile.address) || Array.IndexOf(own, profile.address) >= 0;
+
+        void Wake()
         {
-            while (!closing.IsCancellationRequested)
+            try { if (wake.CurrentCount == 0) wake.Release(); }
+            catch { }
+        }
+
+        async Task Watch(OSCQueryService started)
+        {
+            while (!closing.IsCancellationRequested && service == started)
             {
-                try { await Task.Delay(Connected ? 10000 : 3000, closing.Token); }
+                try { await wake.WaitAsync(Connected && misses == 0 && Found != null ? 10000 : 3000, closing.Token); }
                 catch { return; }
-                if (vrchat == null) { try { service?.RefreshServices(); } catch { } }
-                else await ReadAvatar();
+                await Look();
             }
         }
 
-        async Task ReadAvatar()
+        async Task Look()
         {
-            var profile = vrchat;
-            if (profile == null) return;
+            var current = vrchat;
+            List<OSCQueryServiceProfile> others;
+            lock (seen) others = seen.Where(known => current == null || !Same(known, current)).Reverse().ToList();
+            var order = others.Where(Here).ToList();
+            if (current != null) order.Insert(Here(current) ? 0 : order.Count, current);
+            order.AddRange(others.Where(known => !Here(known)));
+
+            foreach (var profile in order)
+            {
+                if (!await Read(profile)) continue;
+                misses = 0;
+                return;
+            }
+
+            try { service?.RefreshServices(); } catch { }
+            if (current == null || ++misses < 3) return;
+            vrchat = null;
+            misses = 0;
+            Connected = false;
+            Changed?.Invoke();
+        }
+
+        async Task<bool> Read(OSCQueryServiceProfile profile)
+        {
             try
             {
-                var host = await Extensions.GetHostInfo(profile.address, profile.port);
+                var patience = TimeSpan.FromSeconds(4);
+                var host = await Extensions.GetHostInfo(profile.address, profile.port).WaitAsync(patience, closing.Token);
+                var tree = await Extensions.GetOSCTree(profile.address, profile.port).WaitAsync(patience, closing.Token);
+                if (tree == null) return false;
                 if (host != null && host.oscPort > 0) SetTarget(string.IsNullOrEmpty(host.oscIP) ? profile.address.ToString() : host.oscIP, host.oscPort);
-                var tree = await Extensions.GetOSCTree(profile.address, profile.port);
                 var values = new Dictionary<string, object>();
-                Collect(tree?.GetNodeWithPath("/avatar/parameters"), "", values);
+                Collect(tree.GetNodeWithPath("/avatar/parameters"), "", values);
                 var layout = Detect(values, Preferred);
-                bool changed = !Connected || (layout == null) != (Found == null) || layout != null && !layout.Same(Found);
+                bool changed = !Connected || vrchat == null || !Same(vrchat, profile) || (layout == null) != (Found == null) || layout != null && !layout.Same(Found);
+                vrchat = profile;
                 Connected = true;
                 Found = layout;
                 if (changed)
@@ -198,15 +247,9 @@ namespace PoiLiveText
                     lock (gate) sent = null;
                     Changed?.Invoke();
                 }
+                return true;
             }
-            catch
-            {
-                if (!Connected) return;
-                Connected = false;
-                Found = null;
-                vrchat = null;
-                Changed?.Invoke();
-            }
+            catch { return false; }
         }
 
         static void Collect(OSCQueryNode node, string path, Dictionary<string, object> values)
@@ -259,6 +302,8 @@ namespace PoiLiveText
             listener?.Dispose();
             listener = null;
             vrchat = null;
+            misses = 0;
+            lock (seen) seen.Clear();
             Connected = false;
             Found = null;
         }
