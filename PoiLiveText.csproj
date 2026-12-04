@@ -6,7 +6,7 @@
     <LangVersion>latest</LangVersion>
     <RootNamespace>PoiLiveText</RootNamespace>
     <AssemblyName>PoiLiveText</AssemblyName>
-    <Version>1.0.1</Version>
+    <Version>1.0.2</Version>
     <ApplicationIcon>icon.ico</ApplicationIcon>
     <InvariantGlobalization>false</InvariantGlobalization>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>

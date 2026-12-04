@@ -89,7 +89,7 @@ namespace PoiLiveText
                 font = Settings.FontFile ?? "";
                 Board.Font = File.Exists(font) ? FontMap.Read(font) : new FontMap();
             }
-            Board.Mode = (LongText)Math.Clamp(Settings.LongText, 0, 2);
+            Board.Mode = Settings.LongText == 2 ? LongText.Cut : LongText.Pages;
             Board.PageSeconds = Math.Clamp(Settings.PageSeconds, 1, 120);
             Board.Center = Settings.Center;
             Tags.Clock24 = Settings.Clock24;

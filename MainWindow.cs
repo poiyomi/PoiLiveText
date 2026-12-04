@@ -284,7 +284,7 @@ namespace PoiLiveText
         Control SettingsPage()
         {
             var longText = Look.Section("Long messages",
-                Look.Field("When it doesn't fit", Look.Choice(settings.LongText, value => { settings.LongText = value; Changed(); }, "Show it in pages", "Scroll it", "Cut it off")),
+                Look.Field("When it doesn't fit", Look.Choice(settings.LongText == 2 ? 1 : 0, value => { settings.LongText = value == 1 ? 2 : 0; Changed(); }, "Show it in pages", "Cut it off")),
                 Look.Field("Seconds per page", Look.Number(settings.PageSeconds, 1, 60, value => { settings.PageSeconds = value; Changed(); })));
 
             var lines = Look.Section("Lines", Look.Check("Center each line", settings.Center, value => { settings.Center = value; Changed(); }));

@@ -10,7 +10,7 @@ It runs on Windows and Linux. Download it from the [releases page](https://githu
 2. Turn on OSC in VRChat: radial menu, Options, OSC, Enabled.
 3. Start Poi Live Text and type.
 
-The app finds VRChat by itself and reads how many lines and letters your avatar has. The grid at the top shows what is on the avatar right now. A message that doesn't fit is shown in pages; Settings can make it scroll or cut it off instead.
+The app finds VRChat by itself and reads how many lines and letters your avatar has. The grid at the top shows what is on the avatar right now. A message that doesn't fit is shown in pages; Settings can cut it off instead.
 
 A message can hold live values. The buttons under the message box insert them:
 

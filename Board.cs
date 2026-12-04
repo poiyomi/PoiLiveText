@@ -15,8 +15,8 @@ namespace PoiLiveText
 
         public int Count => Lines.Sum();
 
-        // Seconds for a full change to reach other players when the avatar syncs a few letters at a time.
-        public double SyncSeconds => Slots <= 0 || Slots >= Count ? 0 : Math.Ceiling(Count / (double)Slots) * .13;
+        // Seconds the avatar takes to send a full text when it syncs a few letters at a time: a quarter second and a frame per group.
+        public double SyncSeconds => Slots <= 0 || Slots >= Count ? 0 : Math.Ceiling(Count / (double)Slots) * .28 + .1;
 
         public bool Same(Layout other) => other != null && Parameter == other.Parameter && Slots == other.Slots && Lines.SequenceEqual(other.Lines);
 
@@ -77,7 +77,7 @@ namespace PoiLiveText
         }
     }
 
-    public enum LongText { Pages, Scroll, Cut }
+    public enum LongText { Pages, Cut }
 
     public sealed class Board
     {
@@ -146,15 +146,11 @@ namespace PoiLiveText
                 // A clock or other changing text stays on its page instead of starting over.
                 if (restart) { step = 0; nextStep = now + Hold; }
             }
-            bool ticker = Mode == LongText.Scroll && lines == 1 && text.Replace('\n', ' ').Length > Layout.Lines[0];
-            int steps = Mode == LongText.Cut ? 1
-                : ticker ? text.Length + 3
-                : Mode == LongText.Scroll ? (rows.Count > lines ? rows.Count + 1 : 1)
-                : Math.Max(1, (rows.Count + lines - 1) / lines);
+            int steps = Mode == LongText.Cut ? 1 : Math.Max(1, (rows.Count + lines - 1) / lines);
             if (steps > 1 && now >= nextStep)
             {
                 step++;
-                nextStep = now + (ticker ? Math.Max(.25, Layout.SyncSeconds) : Mode == LongText.Scroll ? Math.Max(1.5, Layout.SyncSeconds + 1) : Hold);
+                nextStep = now + Hold;
             }
             if (step >= steps) step = 0;
             if (now < followUntil && Mode == LongText.Pages)
@@ -168,17 +164,10 @@ namespace PoiLiveText
             var frame = new int[Layout.Count];
             Glyphs = new int[frame.Length];
             for (int i = 0; i < frame.Length; i++) frame[i] = Glyphs[i] = 32;
-            if (ticker)
-            {
-                string stream = text.Replace('\n', ' ') + "   ";
-                Put(frame, 0, Layout.Lines[0], stream.Substring(step) + stream);
-                return frame;
-            }
-            int first = Mode == LongText.Scroll ? step : step * lines, offset = 0;
+            int offset = 0;
             for (int line = 0; line < lines; line++)
             {
-                int row = first + line;
-                if (Mode == LongText.Scroll && rows.Count > lines) row %= rows.Count + 1;
+                int row = step * lines + line;
                 if (row < rows.Count)
                 {
                     int room = Layout.Lines[line], pad = Center ? Math.Max(0, (room - rows[row].EnumerateRunes().Count()) / 2) : 0;
